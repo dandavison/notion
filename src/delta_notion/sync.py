@@ -225,8 +225,9 @@ def describe(pulled: Document, the_plan: Plan) -> list[str]:
                     "  re-render its image, replacing the image block"
                     " (its comment threads move to the new one)"
                 )
-            out += [f"  - {line}" for line in pulled.lines[v.own_start : v.own_end]]
-            out += [f"  + {line}" for line in text_of(op.new).split("\n")]
+            old, new = text_of(op.old).split("\n"), text_of(op.new).split("\n")
+            diff = difflib.unified_diff(old, new, n=2, lineterm="")
+            out += [f"  {line}" for line in list(diff)[2:]]
         elif isinstance(op, Delete):
             v = op.view
             out.append(f"Delete {v.kind} at line {v.own_start + 1}:")
