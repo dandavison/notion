@@ -2,9 +2,9 @@
 
 import sys
 
-from delta_notion.plan import Plan
-from delta_notion.render import Document
-from delta_notion.sync import describe
+from notion.plan import Plan
+from notion.render import Document
+from notion.sync import describe
 
 
 def confirm(pulled: Document, plan: Plan, title: str) -> bool:

@@ -1,9 +1,9 @@
 import pytest
 
-from delta_notion.api import Tree
-from delta_notion.parse import mark_read_only
-from delta_notion.plan import Delete, Insert, Refused, Update, plan
-from delta_notion.render import Document, render
+from notion.api import Tree
+from notion.parse import mark_read_only
+from notion.plan import Delete, Insert, Refused, Update, plan
+from notion.render import Document, render
 from tests.pages import B, Built, build
 
 URL = "https://www.notion.so/page"

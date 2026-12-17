@@ -15,11 +15,11 @@ comment threads, or an edit that drops text a comment thread is anchored to.
 import difflib
 from dataclasses import dataclass, field
 
-from delta_notion import richtext
-from delta_notion.api import Tree
-from delta_notion.parse import ParseError, leaf_blocks, own_content
-from delta_notion.render import TITLE, Content, Document, View, names, title_of
-from delta_notion.richtext import LostSpan, Unrepresentable
+from notion import richtext
+from notion.api import Tree
+from notion.parse import ParseError, leaf_blocks, own_content
+from notion.render import TITLE, Content, Document, View, names, title_of
+from notion.richtext import LostSpan, Unrepresentable
 
 
 class Refused(Exception):
@@ -65,7 +65,7 @@ def plan(pulled: Document, edited: str, now: Document, tree: Tree) -> Plan:
     old = pulled.lines
     new = edited.removesuffix("\n").split("\n")
     if new[: pulled.body_start] != old[: pulled.body_start]:
-        raise Refused("the frontmatter has changed; delta-notion doesn't push it")
+        raise Refused("the frontmatter has changed; push can't change it")
     owner = owners(pulled)
     ops: list[Op] = []
     for region in regions(pulled, owner, old, new):
@@ -120,7 +120,7 @@ def regions(
             if v.end > v.own_end and owner[v.end - 1] == vid and i2 > v.own_end:
                 raise Refused(
                     f"the change at line {i1 + 1} touches the end of a toggle; "
-                    "delta-notion can only change a toggle's first line"
+                    "push can only change a toggle's first line"
                 )
         spans.append((lo, hi, j1 - (i1 - lo), j2 + (hi - i2)))
     merged: list[list[int]] = []
@@ -167,7 +167,7 @@ def update_own(view: View, new_lines: list[str]) -> list[Op]:
 def refuse_read_only(view: View) -> None:
     if view.read_only:
         raise Refused(
-            f"the change at line {view.own_start + 1} edits a block delta-notion "
+            f"the change at line {view.own_start + 1} edits a block push "
             f"can't edit: {view.read_only}; edit it in Notion"
         )
 
@@ -188,7 +188,7 @@ def replace_run(doc: Document, views: list[View], new_lines: list[str]) -> list[
                 f"the change at line {v.own_start + 1} would change a block with "
                 "children other than in its first line"
             )
-    from delta_notion.parse import dedent
+    from notion.parse import dedent
 
     new_blocks = leaf_blocks(dedent(new_lines, indent))
     old_keys = [v.content.key() if v.content else ("?", v.id) for v in views]
@@ -267,7 +267,7 @@ def insert_at(doc: Document, line: int, new_lines: list[str]) -> list[Op]:
             f"the lines added at line {line + 1} are indented, but not as the "
             "children of the block above them"
         )
-    from delta_notion.parse import dedent
+    from notion.parse import dedent
 
     previous: str | Insert | None = None
     for v in doc.views.values():
@@ -314,7 +314,7 @@ def check_against_now(op: Op, pulled: Document, now: Document, tree: Tree) -> No
         if threads:
             raise Refused(
                 f"the edit deletes the block at line {view.own_start + 1}, which has "
-                f"{threads} comment thread(s) in Notion; delta-notion never deletes "
+                f"{threads} comment thread(s) in Notion; push never deletes "
                 "comment threads"
             )
         return

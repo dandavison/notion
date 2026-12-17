@@ -1,6 +1,6 @@
 import pytest
 
-from delta_notion.richtext import (
+from notion.richtext import (
     KeptSpan,
     LostSpan,
     Unrepresentable,
@@ -64,7 +64,7 @@ def test_an_edit_removing_a_mention_is_refused() -> None:
         )
 
 
-def test_a_mention_delta_notion_cannot_name_is_refused() -> None:
+def test_a_mention_push_cannot_name_is_refused() -> None:
     with pytest.raises(Unrepresentable):
         visible(from_notion([["‣", [["p", "page-id"]]]]), NAMES)
 

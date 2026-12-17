@@ -2,9 +2,9 @@
 
 import re
 
-from delta_notion import richtext
-from delta_notion.render import HEADINGS, LANGUAGES, TITLE, Content, Document
-from delta_notion.richtext import Unrepresentable
+from notion import richtext
+from notion.render import HEADINGS, LANGUAGES, TITLE, Content, Document
+from notion.richtext import Unrepresentable
 
 LEVEL_KIND = {level + 1: kind for kind, level in HEADINGS.items()}
 
@@ -72,7 +72,7 @@ def own_content(kind: str, lines: list[str], indent: str, old: Content) -> Conte
 
 
 def code_fence(language: str) -> str:
-    from delta_notion.render import FENCE_OF
+    from notion.render import FENCE_OF
 
     return "```" + FENCE_OF.get(language, language.lower().replace(" ", "-"))
 
@@ -99,9 +99,7 @@ def leaf_blocks(lines: list[str]) -> list[Content]:
             i += 1
             continue
         if line.startswith((" ", "\t")):
-            raise ParseError(
-                f"indented line {line!r}: delta-notion can't add nested blocks"
-            )
+            raise ParseError(f"indented line {line!r}: push can't add nested blocks")
         if line.startswith("```"):
             end = next((j for j in range(i + 1, len(lines)) if lines[j] == "```"), None)
             if end is None:
@@ -139,7 +137,7 @@ def leaf_blocks(lines: list[str]) -> list[Content]:
             out.append(Content("quote", rich("\n".join(quote))))
             continue
         elif re.match(r"(<details>|</details>|\||!\[|# )", line):
-            raise ParseError(f"delta-notion can't add {line!r}")
+            raise ParseError(f"push can't add {line!r}")
         else:
             para = []
             while i < len(lines) and lines[i].strip() and not starts_block(lines[i]):

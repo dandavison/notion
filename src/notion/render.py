@@ -11,9 +11,9 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from delta_notion import richtext
-from delta_notion.api import Record, Tree, page_url
-from delta_notion.richtext import Unrepresentable
+from notion import richtext
+from notion.api import Record, Tree, page_url
+from notion.richtext import Unrepresentable
 
 HEADINGS = {"header": 1, "sub_header": 2, "sub_sub_header": 3}
 LIST_KINDS = {"bulleted_list", "numbered_list", "to_do"}
@@ -320,7 +320,7 @@ class Renderer:
             self.add(indent, "---")
         else:
             self.render_other(bid, block, indent)
-            reason = f"delta-notion can't edit {kind} blocks"
+            reason = f"push can't edit {kind} blocks"
             content = None
         own_end = len(self.lines)
         view = View(

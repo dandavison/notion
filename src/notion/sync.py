@@ -3,7 +3,7 @@
 The file can be anywhere in a git worktree. Its images go in a directory beside
 it named after it (`dir/name/` for `dir/name.md`). Pull also writes a snapshot,
 the Markdown as pulled and which lines each block wrote, under the worktree's git
-directory (`.git/delta-notion/dir/name.md.json`); push compares the file with it.
+directory (`.git/notion/dir/name.md.json`); push compares the file with it.
 """
 
 import difflib
@@ -14,12 +14,12 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from delta_notion import apply as applying
-from delta_notion import comments, richtext
-from delta_notion.api import Session, Tree, die, load_tree, log, page_id_of
-from delta_notion.parse import mark_read_only
-from delta_notion.plan import Delete, Insert, Plan, Update, plan
-from delta_notion.render import TITLE, Content, Document, display, render, title_of
+from notion import apply as applying
+from notion import comments, richtext
+from notion.api import Session, Tree, die, load_tree, log, page_id_of
+from notion.parse import mark_read_only
+from notion.plan import Delete, Insert, Plan, Update, plan
+from notion.render import TITLE, Content, Document, display, render, title_of
 
 
 def worktree(file: Path) -> tuple[Path, Path]:
@@ -38,16 +38,14 @@ def worktree(file: Path) -> tuple[Path, Path]:
         check=False,
     )
     if out.returncode != 0:
-        die(f"{file} is not in a git repository; delta-notion works in one")
+        die(f"{file} is not in a git repository; `notion` works only in one")
     root, git_dir = out.stdout.split("\n")[:2]
     return Path(root), Path(git_dir)
 
 
 def snapshot_path(file: Path) -> Path:
     root, git_dir = worktree(file)
-    return (
-        git_dir / "delta-notion" / f"{file.resolve().relative_to(root.resolve())}.json"
-    )
+    return git_dir / "notion" / f"{file.resolve().relative_to(root.resolve())}.json"
 
 
 def url_in_frontmatter(file: Path) -> str | None:

@@ -1,4 +1,4 @@
-from delta_notion.cli import skill_text
+from notion.cli import skill_text
 
 
 def test_the_skill_includes_every_commands_help() -> None:

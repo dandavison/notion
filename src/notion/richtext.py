@@ -52,7 +52,7 @@ def atom_name(decos: frozenset[tuple[str, str]], names: Names) -> str:
         raise Unrepresentable(f"decorations {sorted(c for c, _ in atoms)}")
     name = names(*atoms[0])
     if not name:
-        raise Unrepresentable(f"a {atoms[0][0]!r} decoration delta-notion can't name")
+        raise Unrepresentable(f"a {atoms[0][0]!r} decoration push can't name")
     return name
 
 

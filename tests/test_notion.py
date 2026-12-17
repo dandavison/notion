@@ -1,5 +1,5 @@
 """Pull and push pages in Notion. Each test makes its own page under the page
-"delta-notion tests", in the private page that `DELTA_NOTION_TEST_PARENT`
+"notion tests", in the private page that `NOTION_TEST_PARENT`
 gives, and archives it if the test passes."""
 
 import os
@@ -12,10 +12,10 @@ from pathlib import Path
 
 import pytest
 
-from delta_notion import sync
-from delta_notion.api import NotionError, Record, Session, Tree, load_tree, page_url
-from delta_notion.plan import Refused
-from delta_notion.render import title_of, user_name
+from notion import sync
+from notion.api import NotionError, Record, Session, Tree, load_tree, page_url
+from notion.plan import Refused
+from notion.render import title_of, user_name
 from tests.pages import (
     B,
     Built,
@@ -29,15 +29,13 @@ from tests.pages import (
 
 pytestmark = pytest.mark.notion
 
-PARENT = os.environ.get(
-    "DELTA_NOTION_TEST_PARENT", "3c78fc56-7738-803c-b9d0-f10ffeadfdbd"
-)
-ROOT_TITLE = "delta-notion tests"
+PARENT = os.environ.get("NOTION_TEST_PARENT", "3c78fc56-7738-803c-b9d0-f10ffeadfdbd")
+ROOT_TITLE = "notion tests"
 
 
 @pytest.fixture(scope="session")
 def session() -> Session:
-    return Session.from_chrome(os.environ.get("DELTA_NOTION_PROFILE"))
+    return Session.from_chrome(os.environ.get("NOTION_PROFILE"))
 
 
 @pytest.fixture(scope="session")
@@ -311,7 +309,7 @@ def test_a_diagram_is_added_then_edited_keeping_its_comment_thread(make_page) ->
 
 def test_notions_own_export_matches_the_pushed_file(make_page) -> None:
     """Notion's Markdown export, made by Notion, as a check independent of how
-    delta-notion reads the page."""
+    push and pull read the page."""
     if not shutil.which("notion-fetch"):
         pytest.skip("needs notion-fetch")
     page = make_page(PAGE)
@@ -478,9 +476,7 @@ def database(session: Session, root: tuple[str, str]) -> str:
             and block.get("alive") is not False
         ):
             return block["collection_id"]
-    return create_database(
-        session, root[0], root[1], "delta-notion test database", SCHEMA
-    )
+    return create_database(session, root[0], root[1], "notion test database", SCHEMA)
 
 
 def test_a_database_pages_properties_are_shown_and_kept(

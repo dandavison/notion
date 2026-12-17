@@ -7,10 +7,10 @@ from typing import Annotated
 
 import typer
 
-from delta_notion import comments, sync
-from delta_notion.api import NotionError, Session, load_tree, page_id_of, page_url
-from delta_notion.confirm import confirm
-from delta_notion.render import display
+from notion import comments, sync
+from notion.api import NotionError, Session, load_tree, page_id_of, page_url
+from notion.confirm import confirm
+from notion.render import display
 
 app = typer.Typer(
     help="Work on Notion pages as Markdown files: pull a page to a file, edit it, "
@@ -99,7 +99,7 @@ def push(
     - a block changed in Notion since the pull;
     - deleting a block that has comment threads;
     - an edit that drops the text a comment thread is anchored to;
-    - edits delta-notion can't make exactly (mentions, tables, images, ...).
+    - edits push can't make exactly (tables, images, ...).
 
     After pushing it checks that no other block changed and that every comment
     thread is still anchored, then rewrites the file as Notion now has it."""
@@ -176,7 +176,7 @@ def skill_text() -> str:
             text = cmd.get_help(ctx)
         return f"```\n{text}\n```"
 
-    template = (files("delta_notion") / "skill.md").read_text()
+    template = (files("notion") / "skill.md").read_text()
     return re.sub(r"\{\{help ?(\w*)\}\}", help_of, template)
 
 
