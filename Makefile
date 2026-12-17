@@ -1,8 +1,9 @@
 test:
 	uv run pytest -q
 
+# Prints each test as it finishes; the whole run takes several minutes.
 test-notion:
-	uv run pytest -q -m notion
+	uv run pytest -v -m notion
 
 lint:
 	uv run ruff format --check src tests

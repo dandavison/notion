@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from delta_notion import richtext
 from delta_notion.api import Tree
 from delta_notion.parse import ParseError, leaf_blocks, own_content
-from delta_notion.render import TITLE, Content, Document, View, title_of
+from delta_notion.render import TITLE, Content, Document, View, names, title_of
 from delta_notion.richtext import LostSpan, Unrepresentable
 
 
@@ -176,6 +176,8 @@ def replace_run(doc: Document, views: list[View], new_lines: list[str]) -> list[
     parent = views[0].parent
     indent = views[0].indent
     for v in views:
+        if v.content is None:
+            refuse_read_only(v)
         if v.parent != parent:
             raise Refused(
                 f"the change at line {views[0].own_start + 1} spans blocks in "
@@ -325,10 +327,11 @@ def check_against_now(op: Op, pulled: Document, now: Document, tree: Tree) -> No
     old_segments = richtext.from_notion(title_of(block))
     new_segments = richtext.from_notion(op.new.title)
     try:
-        kept = richtext.with_kept_spans(new_segments, richtext.kept_spans(old_segments))
+        spans = richtext.kept_spans(old_segments, names(tree))
+        kept = richtext.with_kept_spans(new_segments, spans)
     except LostSpan as e:
         raise Refused(
             f"the edit to the block at line {view.own_start + 1} would detach a "
-            f"comment thread: {e}"
+            f"comment thread or mention: {e}"
         ) from e
     op.title = richtext.to_notion(kept)

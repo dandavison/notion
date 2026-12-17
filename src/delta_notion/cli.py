@@ -1,7 +1,6 @@
 """`notion`: work on Notion pages as Markdown files."""
 
 import os
-import subprocess
 import sys
 from pathlib import Path
 from typing import Annotated
@@ -71,9 +70,9 @@ def pull(
     ] = False,
     profile: Profile = None,
 ) -> None:
-    """Write a page to a Markdown file, its images to a directory named after the
-    file, and beside it `.<name>.notion.json`, which `notion push` needs. Refuses
-    to overwrite edits made since the last pull that git has not committed."""
+    """Write a page to a Markdown file in a git repository, and its images to a
+    directory beside it named after it. Refuses to overwrite edits made since the
+    last pull that git has not committed."""
     if file is None:
         file = Path(url_or_file)
         url = sync.url_in_frontmatter(file)
@@ -129,57 +128,27 @@ def push(
 
 @app.command()
 def review(
-    url: Annotated[str, typer.Argument(help="the page's URL")],
-    refresh: Annotated[bool, typer.Option(help="pull the page again")] = False,
+    url_or_file: Annotated[
+        str, typer.Argument(help="the page's URL, or a file pulled before")
+    ],
+    file: Annotated[
+        Path | None, typer.Argument(help="the Markdown file to pull the page to")
+    ] = None,
     profile: Profile = None,
 ) -> None:
-    """Pull a page with its comment threads and open it in delta tui. In a git
-    repository the file is `.notion-review/<page-id>.md` (git-ignored); outside
-    one, under ~/.local/share/notion-review/."""
-    page_id = page_id_of(url).replace("-", "")
-    top = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if top.returncode == 0:
-        root = Path(top.stdout.strip())
-        file = root / ".notion-review" / f"{page_id}.md"
-        exclude = (
-            Path(
-                subprocess.run(
-                    ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                ).stdout.strip()
+    """Open a pulled file in delta tui. Given a URL, first pull the page to the
+    file with its comment threads, as `notion pull --comments` does."""
+    if file is None:
+        file = Path(url_or_file)
+        if not file.is_file():
+            raise NotionError(
+                f"no file {file}; to pull a page, give its URL and a file"
             )
-            / "info/exclude"
-        )
-        exclude.parent.mkdir(parents=True, exist_ok=True)
-        if (
-            ".notion-review/"
-            not in (exclude.read_text() if exclude.exists() else "").split()
-        ):
-            with exclude.open("a") as f:
-                f.write("\n.notion-review/\n")
-        tui = ["delta", "tui", str(file)]
     else:
-        root = (
-            Path(
-                os.environ.get(
-                    "NOTION_REVIEW_DIR", Path.home() / ".local/share/notion-review"
-                )
-            )
-            / page_id
-        )
-        file = root / "page.md"
-        tui = ["delta", "tui", str(file), "--root", str(root)]
-    if refresh or not file.exists():
-        sync.pull(Session.from_chrome(profile), url, file, with_comments=True)
+        sync.pull(Session.from_chrome(profile), url_or_file, file.resolve(), True)
+    root, _ = sync.worktree(file.resolve())
     os.chdir(root)
-    os.execvp(tui[0], tui)
+    os.execvp("delta", ["delta", "tui", str(file.resolve())])
 
 
 @app.command()

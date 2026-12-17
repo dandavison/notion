@@ -6,6 +6,7 @@ A block that can't be written so that `parse.py` reads it back the same is
 rendered as best it can be, and marked read-only with the reason.
 """
 
+import json
 import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -132,10 +133,12 @@ TITLE = "title"  # the View id of the page's title
 def render(tree: Tree, url: str, media: dict[str, str] | None = None) -> Document:
     """`media` maps image block ids to the paths their files were saved at."""
     r = Renderer(tree, media or {})
-    r.lines += ["---", f"notion-url: {url}", "---", ""]
+    r.lines += ["---", f"notion-url: {url}", *properties(tree), "---", ""]
     body_start = len(r.lines)
     page = tree.page()
-    title_rt = (page.get("properties") or {}).get("title") or []
+    title_md, reason, title_rt = r.markdown_of(
+        (page.get("properties") or {}).get("title") or []
+    )
     title_view = View(
         TITLE,
         TITLE,
@@ -147,7 +150,6 @@ def render(tree: Tree, url: str, media: dict[str, str] | None = None) -> Documen
         body_start + 1,
         Content(TITLE, title_rt),
     )
-    title_md, reason = r.markdown_of(title_rt)
     title_view.read_only = reason
     r.lines.append(f"# {title_md}")
     r.views[TITLE] = title_view
@@ -164,12 +166,14 @@ class Renderer:
         self.lines: list[str] = []
         self.views: dict[str, View] = {}
 
-    def markdown_of(self, title: Any) -> tuple[str, str]:
-        """Markdown for rich text, and why it can't be edited, if it can't."""
+    def markdown_of(self, title: Any) -> tuple[str, str, list[Any]]:
+        """Markdown for rich text; why it can't be edited, if it can't; and the
+        rich text as the Markdown shows it, which is what a View's Content holds."""
         try:
-            return richtext.to_markdown(richtext.from_notion(title)), ""
+            shown = richtext.visible(richtext.from_notion(title), names(self.tree))
+            return richtext.to_markdown(shown), "", richtext.to_notion(shown)
         except Unrepresentable as e:
-            return display(title), f"it has {e}"
+            return display(title, self.tree.users), f"it has {e}", title
 
     def render_children(
         self, parent: str, indent: str, child_indent: str, previous_kind: str = ""
@@ -269,8 +273,7 @@ class Renderer:
     ) -> None:
         kind = block.get("type") or ""
         fmt = block.get("format") or {}
-        title = title_of(block)
-        md, reason = self.markdown_of(title)
+        md, reason, title = self.markdown_of(title_of(block))
         start = len(self.lines)
         content = Content(kind, title)
         child_indent = indent
@@ -317,7 +320,7 @@ class Renderer:
             self.add(indent, "---")
         else:
             self.render_other(bid, block, indent)
-            reason = f"delta-notion can't edit a {kind} block"
+            reason = f"delta-notion can't edit {kind} blocks"
             content = None
         own_end = len(self.lines)
         view = View(
@@ -410,8 +413,72 @@ def prop(block: Record, name: str) -> Any:
     return (block.get("properties") or {}).get(name)
 
 
-def display(title: Any) -> str:
-    """The text of rich text, never failing; mentions show as Notion's `‣`."""
+def names(tree: Tree) -> richtext.Names:
+    """The names the Markdown shows for mentions, dates and equations."""
+
+    def name(code: str, arg: str) -> str | None:
+        first = next(iter(richtext.arguments(arg)), None)
+        if code == "u" and isinstance(first, str) and first in tree.users:
+            return "@" + user_name(tree.users[first])
+        if code == "p" and isinstance(first, str) and first in tree.mentioned_pages:
+            return "@" + display(title_of(tree.mentioned_pages[first]))
+        if code == "d":
+            date = first
+            if isinstance(date, dict) and date.get("start_date"):
+                end = f" → {date['end_date']}" if date.get("end_date") else ""
+                return f"@{date['start_date']}{end}"
+        if code == "e" and arg:
+            return f"${arg}$"
+        return None
+
+    return name
+
+
+def properties(tree: Tree) -> list[str]:
+    """A database page's properties other than its title, as YAML, in the order
+    the database shows them. They are read-only."""
+    if not tree.collection:
+        return []
+    schema = tree.collection.get("schema") or {}
+    order = [
+        p["property"]
+        for p in (tree.collection.get("format") or {}).get("collection_page_properties")
+        or []
+    ]
+    order += [k for k in schema if k not in order]
+    values = tree.page().get("properties") or {}
+    lines = []
+    for key in order:
+        if key == "title" or key not in schema or not values.get(key):
+            continue
+        value = display(values[key], tree.users)
+        lines.append(
+            f"  {json.dumps(schema[key].get('name', key))}: {json.dumps(value)}"
+        )
+    return ["notion-properties:", *lines] if lines else []
+
+
+def user_name(user: Record) -> str:
+    name = " ".join(p for p in (user.get("given_name"), user.get("family_name")) if p)
+    return name or user.get("name") or user.get("email") or "unknown"
+
+
+def display(title: Any, users: dict[str, Record] | None = None) -> str:
+    """The text of rich text, never failing. A mention of a person shows as
+    @name, a date as the date, other mentions as Notion's `‣`."""
     if not isinstance(title, list):
         return ""
-    return "".join(seg[0] for seg in title if seg and isinstance(seg[0], str))
+    out = []
+    for seg in title:
+        if not seg or not isinstance(seg[0], str):
+            continue
+        text = seg[0]
+        for d in seg[1] if len(seg) > 1 else []:
+            if d and d[0] == "u" and len(d) > 1 and users and d[1] in users:
+                text = "@" + user_name(users[d[1]])
+            elif d and d[0] == "d" and len(d) > 1 and isinstance(d[1], dict):
+                text = d[1].get("start_date") or text
+                if d[1].get("end_date"):
+                    text += f" → {d[1]['end_date']}"
+        out.append(text)
+    return "".join(out)

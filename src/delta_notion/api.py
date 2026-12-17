@@ -89,8 +89,11 @@ class Session:
                 )
         die(f"POST {path}: rate limited")
 
-    def records(self, table: str, ids: list[str]) -> dict[str, Record]:
-        """The current records of the given ids, failing on any that is missing."""
+    def records(
+        self, table: str, ids: list[str], missing_ok: bool = False
+    ) -> dict[str, Record]:
+        """The current records of the given ids, failing on any that is missing
+        or that the user can't read, unless `missing_ok`."""
         out: dict[str, Record] = {}
         for i in range(0, len(ids), 100):
             batch = ids[i : i + 100]
@@ -106,9 +109,10 @@ class Session:
             recs = (resp.get("recordMap") or {}).get(table) or {}
             for r in batch:
                 rec = unwrap(recs.get(r))
-                if not rec:
+                if rec:
+                    out[r] = rec
+                elif not missing_ok:
                     die(f"{table} not found: {r}")
-                out[r] = rec
         return out
 
     def save(self, ops: list[Op], space_id: str) -> None:
@@ -133,6 +137,9 @@ class Tree:
     blocks: dict[str, Record]
     discussions: dict[str, Record] = field(default_factory=dict)
     comments: dict[str, Record] = field(default_factory=dict)
+    collection: Record | None = None  # the database the page is a row of
+    users: dict[str, Record] = field(default_factory=dict)  # mentioned, or authors
+    mentioned_pages: dict[str, Record] = field(default_factory=dict)
 
     def page(self) -> Record:
         return self.blocks[self.page_id]
@@ -178,7 +185,40 @@ def load_tree(session: Session, page_id: str) -> Tree:
     discussions = session.records("discussion", discussion_ids)
     comment_ids = [c for d in discussions.values() for c in d.get("comments") or []]
     comments = session.records("comment", comment_ids)
-    return Tree(page_id, page["space_id"], blocks, discussions, comments)
+    collection = None
+    if page.get("parent_table") == "collection":
+        collection = session.records("collection", [page["parent_id"]])[
+            page["parent_id"]
+        ]
+    user_ids = sorted(
+        {str(c.get("created_by_id")) for c in comments.values()}
+        | mentions([page, *blocks.values()], "u")
+    )
+    users = session.records("notion_user", user_ids) if user_ids else {}
+    records = [page, *blocks.values()]
+    page_ids = sorted(mentions(records, "p"))
+    pages = session.records("block", page_ids, missing_ok=True) if page_ids else {}
+    return Tree(
+        page_id,
+        page["space_id"],
+        blocks,
+        discussions,
+        comments,
+        collection,
+        users,
+        pages,
+    )
+
+
+def mentions(records: list[Record], code: str) -> set[str]:
+    out = set()
+    for rec in records:
+        for value in (rec.get("properties") or {}).values():
+            for seg in value if isinstance(value, list) else []:
+                for d in seg[1] if isinstance(seg, list) and len(seg) > 1 else []:
+                    if isinstance(d, list) and len(d) > 1 and d[0] == code:
+                        out.add(d[1])
+    return out
 
 
 def unwrap(rec: Any) -> Record | None:

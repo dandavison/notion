@@ -1,7 +1,9 @@
 """Pull a page into a Markdown file, and push the file's edits back.
 
-Beside `dir/name.md`, pull writes `dir/.name.notion.json`: the Markdown as
-pulled, and which lines each block wrote. Push compares the file with it.
+The file can be anywhere in a git worktree. Its images go in a directory beside
+it named after it (`dir/name/` for `dir/name.md`). Pull also writes a snapshot,
+the Markdown as pulled and which lines each block wrote, under the worktree's git
+directory (`.git/delta-notion/dir/name.md.json`); push compares the file with it.
 """
 
 import difflib
@@ -20,8 +22,32 @@ from delta_notion.plan import Delete, Insert, Plan, Update, plan
 from delta_notion.render import TITLE, Content, Document, display, render, title_of
 
 
+def worktree(file: Path) -> tuple[Path, Path]:
+    """The root and git directory of the worktree the file is in."""
+    out = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(file.parent),
+            "rev-parse",
+            "--show-toplevel",
+            "--absolute-git-dir",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if out.returncode != 0:
+        die(f"{file} is not in a git repository; delta-notion works in one")
+    root, git_dir = out.stdout.split("\n")[:2]
+    return Path(root), Path(git_dir)
+
+
 def snapshot_path(file: Path) -> Path:
-    return file.with_name(f".{file.stem}.notion.json")
+    root, git_dir = worktree(file)
+    return (
+        git_dir / "delta-notion" / f"{file.resolve().relative_to(root.resolve())}.json"
+    )
 
 
 def url_in_frontmatter(file: Path) -> str | None:
@@ -75,6 +101,7 @@ def document(
 
 
 def pull(session: Session, url: str, file: Path, with_comments: bool) -> Document:
+    file.parent.mkdir(parents=True, exist_ok=True)
     check_overwritable(file)
     tree = load_tree(session, page_id_of(url))
     file.parent.mkdir(parents=True, exist_ok=True)
@@ -87,7 +114,9 @@ def pull(session: Session, url: str, file: Path, with_comments: bool) -> Documen
 
 def write(file: Path, doc: Document) -> None:
     file.write_text(doc.markdown())
-    snapshot_path(file).write_text(json.dumps(doc.to_json(), indent=1) + "\n")
+    snapshot = snapshot_path(file)
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+    snapshot.write_text(json.dumps(doc.to_json(), indent=1) + "\n")
 
 
 def download_media(
@@ -189,6 +218,14 @@ def verify(
             problems.append(f"block {vid} is no longer on the page")
         elif (a.content and a.content.key()) != (view.content and view.content.key()):
             problems.append(f"block {vid} changed although the plan didn't change it")
+
+    def properties(t: Tree) -> dict:
+        return {
+            k: v for k, v in (t.page().get("properties") or {}).items() if k != "title"
+        }
+
+    if properties(after_tree) != properties(tree):
+        problems.append("the page's properties changed")
     for did, disc in tree.discussions.items():
         if disc.get("alive") is False:
             continue

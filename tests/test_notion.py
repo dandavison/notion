@@ -15,8 +15,17 @@ import pytest
 from delta_notion import sync
 from delta_notion.api import NotionError, Record, Session, Tree, load_tree, page_url
 from delta_notion.plan import Refused
-from delta_notion.render import title_of
-from tests.pages import B, Built, archive, create_in_notion, list_op, set_op
+from delta_notion.render import title_of, user_name
+from tests.pages import (
+    B,
+    Built,
+    archive,
+    create_database,
+    create_in_notion,
+    list_op,
+    png,
+    set_op,
+)
 
 pytestmark = pytest.mark.notion
 
@@ -79,9 +88,15 @@ def make_page(
     request: pytest.FixtureRequest,
 ) -> Iterator:
     made: list[str] = []
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
 
-    def make(blocks: list[B]) -> Page:
-        built = create_in_notion(session, root[0], root[1], request.node.name, blocks)
+    def make(
+        blocks: list[B], database: str | None = None, props: dict | None = None
+    ) -> Page:
+        parent, table = (database, "collection") if database else (root[0], "block")
+        built = create_in_notion(
+            session, parent, root[1], request.node.name, blocks, table, props
+        )
         made.append(built.page_id)
         return Page(session, built, tmp_path / "page.md")
 
@@ -324,3 +339,204 @@ def test_pull_refuses_to_overwrite_edits(make_page) -> None:
     page.edit("Gamma.", "Gamma, edited.")
     with pytest.raises(NotionError, match="has edits since it was last pulled"):
         page.pull()
+
+
+PLAIN = [["Plain Text"]]
+
+RICH = [
+    B("header", "Heading one"),
+    B("text", "Intro."),
+    B(
+        "sub_header",
+        "A toggle heading",
+        [
+            B("text", "Under the heading."),
+            B("image", file=png((30, 30, 200))),
+            B("toggle", "d2 source", [B("code", "x -> y", props={"language": PLAIN})]),
+        ],
+        format={"toggleable": True},
+    ),
+    B(
+        "text",
+        "A toggleable paragraph",
+        [B("bulleted_list", "child item")],
+        format={"toggleable": True},
+    ),
+    B("toggle", "A toggle list", [B("text", "In the toggle.")]),
+    B("image", file=png((30, 200, 30))),
+    B("toggle", "diagram code", [B("code", "p -> q", props={"language": PLAIN})]),
+    B("image", file=png()),
+    B("text", "After the image."),
+    B("code", "print(1)", props={"language": [["Python"]]}),
+    B("code", "plain words", props={"language": PLAIN}),
+    B("numbered_list", "first"),
+    B("numbered_list", "second"),
+    B("to_do", "task", props={"checked": [["Yes"]]}),
+    B("quote", "quoted"),
+    B("divider"),
+    B("text", "End."),
+]
+
+
+def test_a_page_of_every_kind_of_block_pulls_and_pushes_nothing(make_page) -> None:
+    page = make_page(RICH)
+    text = page.pull()
+    for fragment in [
+        (
+            "## Heading one\n\nIntro.\n\n<details><summary><h2>A toggle heading</h2>"
+            "</summary>\n\nUnder the heading.\n\n```d2\nx -> y\n```\n\n</details>"
+        ),
+        "<details><summary>A toggleable paragraph</summary>\n\n- child item\n\n</details>",
+        "<details><summary>A toggle list</summary>\n\nIn the toggle.\n\n</details>",
+        "```d2\np -> q\n```",
+        "```python\nprint(1)\n```\n\n```text\nplain words\n```",
+        "1. first\n2. second\n- [x] task",
+        "> quoted\n\n---\n\nEnd.",
+    ]:
+        assert fragment in text
+    [image] = [ln for ln in text.splitlines() if ln.startswith("![")]
+    assert (page.file.parent / image[image.index("(") + 1 : -1]).read_bytes() == png()
+    _, _, _, plan = sync.plan_push(page.session, page.file)
+    assert not plan
+
+
+def test_a_diagram_in_a_toggle_heading_is_edited(make_page) -> None:
+    page = make_page(RICH)
+    page.pull()
+    before = page.tree()
+    heading = page.built.ids["A toggle heading"]
+    old_image = before.children(heading)[1]
+    page.edit("x -> y", "x -> z")
+    pushed = page.push()
+    assert pushed.unexpected == []
+    after = page.tree()
+    _, new_image, toggle = after.children(heading)
+    assert new_image != old_image and after.blocks[new_image]["type"] == "image"
+    [code] = after.children(toggle)
+    assert title_of(after.blocks[code]) == [["x -> z"]]
+    assert records_except(after, {old_image, new_image, code, heading}) == (
+        records_except(before, {old_image, code, heading})
+    )
+
+
+def test_blocks_under_toggles_are_edited_and_added(make_page) -> None:
+    page = make_page(RICH)
+    page.pull()
+    page.edit("Under the heading.", "Under the heading, edited.")
+    page.edit("- child item\n", "- child item\n- child two\n")
+    page.edit("<summary>A toggle list</summary>", "<summary>A renamed toggle</summary>")
+    page.edit("In the toggle.\n", "In the toggle.\n\nAlso in the toggle.\n")
+    pushed = page.push()
+    assert pushed.unexpected == []
+    tree = page.tree()
+    toggleable = page.built.ids["A toggleable paragraph"]
+    assert [title_of(tree.blocks[c]) for c in tree.children(toggleable)] == [
+        [["child item"]],
+        [["child two"]],
+    ]
+    toggle = page.built.ids["A toggle list"]
+    assert title_of(tree.blocks[toggle]) == [["A renamed toggle"]]
+    assert [title_of(tree.blocks[c]) for c in tree.children(toggle)] == [
+        [["In the toggle."]],
+        [["Also in the toggle."]],
+    ]
+    assert title_of(page.block("Under the heading.")) == [
+        ["Under the heading, edited."]
+    ]
+
+
+def test_editing_an_image_is_refused(make_page) -> None:
+    page = make_page(RICH)
+    text = page.pull()
+    [image] = [ln for ln in text.splitlines() if ln.startswith("![")]
+    page.edit(image, image.replace("![]", "![a caption]"))
+    with pytest.raises(Refused, match="can't edit image blocks"):
+        sync.plan_push(page.session, page.file)
+
+
+SCHEMA = {
+    "title": {"name": "Name", "type": "title"},
+    "st": {
+        "name": "Status",
+        "type": "select",
+        "options": [{"id": "o1", "value": "Draft", "color": "gray"}],
+    },
+    "ow": {"name": "Owner", "type": "person"},
+    "dt": {"name": "Due", "type": "date"},
+    "tx": {"name": "Notes", "type": "text"},
+}
+
+
+@pytest.fixture(scope="session")
+def database(session: Session, root: tuple[str, str]) -> str:
+    """The test database's collection, made once under the root page."""
+    page = session.records("block", [root[0]])[root[0]]
+    children = session.records("block", page.get("content") or [])
+    for block in children.values():
+        if (
+            block.get("type") == "collection_view_page"
+            and block.get("alive") is not False
+        ):
+            return block["collection_id"]
+    return create_database(
+        session, root[0], root[1], "delta-notion test database", SCHEMA
+    )
+
+
+def test_a_database_pages_properties_are_shown_and_kept(
+    make_page, database, session
+) -> None:
+    props = {
+        "st": [["Draft"]],
+        "ow": [["‣", [["u", session.user_id]]]],
+        "dt": [["‣", [["d", {"type": "date", "start_date": "2026-12-31"}]]]],
+        "tx": [["some notes"]],
+    }
+    page = make_page(PAGE, database=database, props=props)
+    text = page.pull()
+    user = session.records("notion_user", [session.user_id])[session.user_id]
+    assert (
+        "notion-properties:\n"
+        '  "Status": "Draft"\n'
+        f'  "Owner": "@{user_name(user)}"\n'
+        '  "Due": "2026-12-31"\n'
+        '  "Notes": "some notes"\n'
+        "---\n"
+    ) in text
+    _, _, _, plan = sync.plan_push(page.session, page.file)
+    assert not plan
+    page.edit("Gamma.", "Gamma, edited.")
+    page.edit("# test_a_database", "# Renamed test_a_database")
+    page.push()
+    tree = page.tree()
+    assert {k: v for k, v in tree.page()["properties"].items() if k != "title"} == props
+    assert tree.page()["properties"]["title"][0][0].startswith(
+        "Renamed test_a_database"
+    )
+    page.edit('"Status": "Draft"', '"Status": "Done"')
+    with pytest.raises(Refused, match="frontmatter"):
+        sync.plan_push(page.session, page.file)
+
+
+def test_an_edit_keeps_mentions_live(make_page, session, root) -> None:
+    date = {"type": "date", "start_date": "2026-12-31"}
+    mentions = [
+        ["‣", [["u", session.user_id]]],
+        [" wrote about "],
+        ["‣", [["p", root[0]]]],
+        [" on "],
+        ["‣", [["d", date]]],
+    ]
+    page = make_page([B("text", mentions), *PAGE])
+    text = page.pull()
+    first = page.tree().children(page.built.page_id)[0]
+    as_stored = title_of(page.tree().blocks[first])
+    user = user_name(session.records("notion_user", [session.user_id])[session.user_id])
+    line = f"@{user} wrote about @{ROOT_TITLE} on @2026-12-31"
+    assert line in text
+    page.edit(line, f"Yes: @{user} wrote about @{ROOT_TITLE} on @2026-12-31.")
+    page.push()
+    assert title_of(page.tree().blocks[first]) == [["Yes: "], *as_stored, ["."]]
+    page.edit(f"@{ROOT_TITLE}", "the tests")
+    with pytest.raises(Refused, match="would detach a comment thread or mention"):
+        sync.plan_push(page.session, page.file)

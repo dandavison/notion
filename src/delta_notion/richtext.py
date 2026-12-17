@@ -2,13 +2,19 @@
 
 Notion stores text as segments `[text]` or `[text, decorations]`, each decoration
 `[code]` or `[code, argument]`. Bold, italic, code, strikethrough and links are
-written as Markdown. A comment's mark (`m`) and a highlight (`h`) can't be
-written in Markdown, so they are left out of it and kept by the text they cover:
-an edit keeps them only if that text still occurs exactly once. Text with any
-other decoration (mentions, dates, equations) can't be edited.
+written as Markdown. Nothing else can be, so it is kept by the text the Markdown
+shows for it, which must still occur exactly once after an edit:
+
+- A comment's mark (`m`) and a highlight (`h`) cover text, and the Markdown
+  shows the text.
+- A mention of a person, page or date, or an equation, is an atom: a placeholder
+  character with the decoration. The Markdown shows a name for it, such as
+  `@Dan Davison`, and an edit puts the atom back in place of the name.
 """
 
 import itertools
+import json
+from collections.abc import Callable
 from dataclasses import dataclass
 
 Segment = tuple[str, frozenset[tuple[str, str]]]  # text, {(code, argument)}
@@ -24,10 +30,40 @@ class Unrepresentable(Exception):
 
 @dataclass(frozen=True)
 class KeptSpan:
-    """Text covered by decorations that Markdown can't hold."""
+    """Text covered by decorations that Markdown can't hold. For an atom, `text`
+    is its name, and `atom` the placeholder that replaces it."""
 
     text: str
     decorations: frozenset[tuple[str, str]]
+    atom: str | None = None
+
+
+# The name the Markdown shows for an atom's decoration, or None if it has none.
+Names = Callable[[str, str], str | None]
+
+
+def is_atom(decos: frozenset[tuple[str, str]]) -> bool:
+    return any(c not in MARKDOWN_CODES | KEPT_CODES for c, _ in decos)
+
+
+def atom_name(decos: frozenset[tuple[str, str]], names: Names) -> str:
+    atoms = [(c, a) for c, a in decos if c not in MARKDOWN_CODES | KEPT_CODES]
+    if len(atoms) != 1:
+        raise Unrepresentable(f"decorations {sorted(c for c, _ in atoms)}")
+    name = names(*atoms[0])
+    if not name:
+        raise Unrepresentable(f"a {atoms[0][0]!r} decoration delta-notion can't name")
+    return name
+
+
+def visible(segments: list[Segment], names: Names) -> list[Segment]:
+    """The text as the Markdown shows it: atoms as their names, without the
+    decorations Markdown can't hold."""
+    out: list[Segment] = []
+    for text, decos in segments:
+        shown = frozenset(d for d in decos if d[0] in MARKDOWN_CODES)
+        append(out, atom_name(decos, names) if is_atom(decos) else text, shown)
+    return out
 
 
 def from_notion(title: object) -> list[Segment]:
@@ -46,19 +82,34 @@ def from_notion(title: object) -> list[Segment]:
         for d in seg[1] if len(seg) > 1 else []:
             if not d:
                 continue
-            arg = d[1] if len(d) > 1 else ""
-            if not isinstance(arg, str):
-                raise Unrepresentable(f"decoration {d[0]!r} has argument {arg!r}")
+            rest = d[1:]
+            if not rest:
+                arg = ""
+            elif len(rest) == 1 and isinstance(rest[0], str):
+                arg = rest[0]
+            else:
+                arg = JSON + json.dumps(rest, sort_keys=True)
             decos.add((d[0], arg))
         append(out, text, frozenset(decos))
     return out
+
+
+# Marks the arguments of a decoration that has more than one, or one that isn't
+# a string, as JSON, so that every one is kept exactly.
+JSON = "\x00json:"
+
+
+def arguments(a: str) -> list[object]:
+    if a.startswith(JSON):
+        return json.loads(a.removeprefix(JSON))
+    return [a] if a else []
 
 
 def to_notion(segments: list[Segment]) -> list[list[object]]:
     out: list[list[object]] = []
     for text, decos in segments:
         if decos:
-            out.append([text, [[c, a] if a else [c] for c, a in sorted(decos)]])
+            out.append([text, [[c, *arguments(a)] for c, a in sorted(decos)]])
         else:
             out.append([text])
     return out
@@ -77,9 +128,12 @@ def plain(segments: list[Segment]) -> str:
     return "".join(t for t, _ in segments)
 
 
-def kept_spans(segments: list[Segment]) -> list[KeptSpan]:
+def kept_spans(segments: list[Segment], names: Names) -> list[KeptSpan]:
     spans: list[KeptSpan] = []
     for text, decos in segments:
+        if is_atom(decos):
+            spans.append(KeptSpan(atom_name(decos, names), decos, atom=text))
+            continue
         kept = frozenset(d for d in decos if d[0] in KEPT_CODES)
         if kept:
             spans.append(KeptSpan(text, kept))
@@ -211,16 +265,39 @@ def find_closing(md: str, delim: str, start: int) -> int:
 
 def with_kept_spans(segments: list[Segment], spans: list[KeptSpan]) -> list[Segment]:
     """Put back the decorations Markdown can't hold, on the text they covered,
-    which must occur exactly once in the new text and not across a change of
-    decoration."""
-    for span in spans:
+    which must occur exactly once in the new text; then put back each atom in
+    place of its name."""
+    for span in sorted(spans, key=lambda s: s.atom is not None):
         text = plain(segments)
         count = text.count(span.text)
         if count != 1:
             raise LostSpan(span, count)
         start = text.index(span.text)
-        segments = decorate_range(segments, start, start + len(span.text), span)
+        end = start + len(span.text)
+        if span.atom is None:
+            segments = decorate_range(segments, start, end, span)
+        else:
+            segments = replace_range(segments, start, end, span)
     return segments
+
+
+def replace_range(
+    segments: list[Segment], start: int, end: int, span: KeptSpan
+) -> list[Segment]:
+    assert span.atom is not None
+    out: list[Segment] = []
+    pos = 0
+    for text, decos in segments:
+        a, b = pos, pos + len(text)
+        if b <= start or a >= end:
+            append(out, text, decos)
+        else:
+            append(out, text[: max(0, start - a)], decos)
+            if a <= start:
+                out.append((span.atom, span.decorations))
+            append(out, text[max(0, end - a) :], decos)
+        pos = b
+    return out
 
 
 class LostSpan(Exception):
@@ -228,7 +305,8 @@ class LostSpan(Exception):
         self.span = span
         self.count = count
         what = "no longer occurs" if count == 0 else f"occurs {count} times"
-        super().__init__(f"the text {span.text!r} {what}")
+        kind = "the mention" if span.atom is not None else "the text"
+        super().__init__(f"{kind} {span.text!r} {what}")
 
 
 def decorate_range(

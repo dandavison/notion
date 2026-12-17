@@ -11,7 +11,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from delta_notion.api import Op, Record, Session, Tree
+from delta_notion.api import UUID_RE, Op, Record, Session, Tree
+from delta_notion.apply import Applier
 
 SPACE = "space"
 
@@ -24,6 +25,7 @@ class B:
     threads: list[str] = field(default_factory=list)
     props: dict[str, Any] = field(default_factory=dict)
     format: dict[str, Any] = field(default_factory=dict)
+    file: bytes = b""  # an image's PNG, uploaded when made in Notion
 
 
 def rich(text: Any) -> list[Any]:
@@ -35,6 +37,7 @@ class Built:
     page_id: str
     records: dict[str, dict[str, Record]]  # table: id: record
     ids: dict[str, str] = field(default_factory=dict)  # block text: id
+    files: dict[str, B] = field(default_factory=dict)  # image block id: its B
 
     def tree(self) -> Tree:
         r = self.records
@@ -53,6 +56,8 @@ def build(
     space_id: str = SPACE,
     user_id: str = "user",
     parent_id: str = "parent",
+    parent_table: str = "block",
+    page_props: dict[str, Any] | None = None,
 ) -> Built:
     page_id = str(uuid.uuid4())
     now = int(time.time() * 1000)
@@ -68,8 +73,8 @@ def build(
         "alive": True,
         "space_id": space_id,
         "parent_id": parent_id,
-        "parent_table": "block",
-        "properties": {"title": [[title]]},
+        "parent_table": parent_table,
+        "properties": {"title": [[title]], **(page_props or {})},
         "content": [],
     }
 
@@ -121,6 +126,8 @@ def build(
         }
         records["block"][parent]["content"].append(bid)
         built.ids[plain(title_rt) or bid] = bid
+        if b.file:
+            built.files[bid] = b
         for c in b.children:
             add(bid, c)
 
@@ -149,16 +156,26 @@ def mark(title: list[Any], anchor: str, did: str) -> list[Any]:
 
 
 def create_in_notion(
-    session: Session, parent_id: str, space_id: str, title: str, blocks: list[B]
+    session: Session,
+    parent_id: str,
+    space_id: str,
+    title: str,
+    blocks: list[B],
+    parent_table: str = "block",
+    page_props: dict[str, Any] | None = None,
 ) -> Built:
-    """Create the page under `parent_id`, with ids made here."""
-    built = build(title, blocks, space_id, session.user_id, parent_id)
+    """Create the page under `parent_id`, a block or a database, with ids made
+    here. Images' files are uploaded to the page once it exists."""
+    built = build(
+        title, blocks, space_id, session.user_id, parent_id, parent_table, page_props
+    )
     now = int(time.time() * 1000)
-    ops: list[Op] = []
-    order = [built.page_id] + [b for b in built.records["block"] if b != built.page_id]
-    for bid in order:
+    files = {bid: b.file for bid, b in built.files.items()}
+
+    def block_ops(bid: str) -> list[Op]:
         rec = dict(built.records["block"][bid])
-        content, discussions = rec.pop("content"), rec.pop("discussions", [])
+        rec.pop("content")
+        discussions = rec.pop("discussions", [])
         rec.update(
             version=1,
             created_time=now,
@@ -166,8 +183,17 @@ def create_in_notion(
             created_by_id=session.user_id,
             created_by_table="notion_user",
         )
-        ops.append(set_op("block", bid, space_id, rec))
-        ops.append(list_op(rec["parent_id"], "content", bid, space_id))
+        if bid in files:
+            url = Applier(session, built.page_id, space_id).upload(
+                files[bid], "image.png", "image/png"
+            )
+            rec["properties"] = {"source": [[url]]}
+            rec["format"] = {"display_source": url}
+            rec["file_ids"] = [UUID_RE.findall(url)[-1]]
+            built.records["block"][bid]["properties"] = rec["properties"]
+        ops = [set_op("block", bid, space_id, rec)]
+        if rec["parent_table"] == "block":
+            ops.append(list_op(rec["parent_id"], "content", bid, space_id))
         for did in discussions:
             disc = {
                 k: v
@@ -179,14 +205,8 @@ def create_in_notion(
             )
             ops.append(set_op("discussion", did, space_id, disc))
             for cid in built.records["discussion"][did]["comments"]:
-                ops.append(
-                    set_op(
-                        "comment",
-                        cid,
-                        space_id,
-                        {**built.records["comment"][cid], "version": 1},
-                    )
-                )
+                comment = {**built.records["comment"][cid], "version": 1}
+                ops.append(set_op("comment", cid, space_id, comment))
                 ops.append(
                     {
                         "pointer": {
@@ -200,9 +220,94 @@ def create_in_notion(
                     }
                 )
             ops.append(list_op(bid, "discussions", did, space_id))
-        del content
+        return ops
+
+    session.save(block_ops(built.page_id), space_id)
+    ops: list[Op] = []
+    for bid in built.records["block"]:
+        if bid != built.page_id:
+            ops += block_ops(bid)
     session.save(ops, space_id)
     return built
+
+
+def create_database(
+    session: Session,
+    parent_id: str,
+    space_id: str,
+    title: str,
+    schema: dict[str, Any],
+) -> str:
+    """A database under the page, with the given properties. Returns the id of
+    its collection, under which its pages go."""
+    block_id, collection_id, view_id = (str(uuid.uuid4()) for _ in range(3))
+    now = int(time.time() * 1000)
+    session.save(
+        [
+            set_op(
+                "block",
+                block_id,
+                space_id,
+                {
+                    "id": block_id,
+                    "version": 1,
+                    "type": "collection_view_page",
+                    "collection_id": collection_id,
+                    "view_ids": [view_id],
+                    "parent_id": parent_id,
+                    "parent_table": "block",
+                    "alive": True,
+                    "space_id": space_id,
+                    "created_time": now,
+                    "last_edited_time": now,
+                },
+            ),
+            set_op(
+                "collection",
+                collection_id,
+                space_id,
+                {
+                    "id": collection_id,
+                    "version": 1,
+                    "name": [[title]],
+                    "schema": schema,
+                    "parent_id": block_id,
+                    "parent_table": "block",
+                    "alive": True,
+                    "space_id": space_id,
+                    "format": {
+                        "collection_page_properties": [
+                            {"property": k, "visible": True}
+                            for k in schema
+                            if k != "title"
+                        ]
+                    },
+                },
+            ),
+            {
+                "pointer": {
+                    "table": "collection_view",
+                    "id": view_id,
+                    "spaceId": space_id,
+                },
+                "path": [],
+                "command": "set",
+                "args": {
+                    "id": view_id,
+                    "version": 1,
+                    "type": "table",
+                    "name": "Table",
+                    "parent_id": block_id,
+                    "parent_table": "block",
+                    "alive": True,
+                    "space_id": space_id,
+                },
+            },
+            list_op(parent_id, "content", block_id, space_id),
+        ],
+        space_id,
+    )
+    return collection_id
 
 
 def set_op(table: str, rid: str, space_id: str, args: Record) -> Op:
@@ -240,4 +345,22 @@ def archive(session: Session, page_id: str, parent_id: str, space_id: str) -> No
             },
         ],
         space_id,
+    )
+
+
+def png(rgb: tuple[int, int, int] = (200, 30, 30), size: int = 8) -> bytes:
+    """A small one-colour PNG."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    row = b"\x00" + bytes(rgb) * size
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(row * size))
+        + chunk(b"IEND", b"")
     )

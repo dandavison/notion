@@ -6,13 +6,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from delta_notion.api import Record, Session, Tree, die
-from delta_notion.render import Document, display, title_of
+from delta_notion.api import Session, Tree, die
+from delta_notion.render import Document, display, title_of, user_name
 
 
 def threads_json(session: Session, tree: Tree, doc: Document) -> dict[str, Any]:
-    author_ids = sorted({str(c.get("created_by_id")) for c in tree.comments.values()})
-    users = session.records("notion_user", author_ids) if author_ids else {}
+    users = tree.users
     order = {vid: n for n, vid in enumerate(tree.blocks)}
     threads = []
     for did, disc in sorted(
@@ -49,11 +48,6 @@ def threads_json(session: Session, tree: Tree, doc: Document) -> dict[str, Any]:
             thread["context"] = context
         threads.append(thread)
     return {"threads": threads}
-
-
-def user_name(user: Record) -> str:
-    name = " ".join(p for p in (user.get("given_name"), user.get("family_name")) if p)
-    return name or user.get("name") or user.get("email") or "unknown"
 
 
 def rfc3339(ms: int) -> str:
