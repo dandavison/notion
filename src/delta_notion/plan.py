@@ -32,7 +32,7 @@ class Update:
     old: Content
     new: Content
     threads: int = 0  # comment threads on the block, which stay
-    title: list[object] = field(default_factory=list)  # Notion rich text to write
+    title: list[list[object]] = field(default_factory=list)  # Notion rich text to write
 
 
 @dataclass
@@ -208,14 +208,15 @@ def replace_run(doc: Document, views: list[View], new_lines: list[str]) -> list[
                     break
         for v, b in zip(olds[:paired], news[:paired]):
             refuse_read_only(v)
-            ops.append(Update(v, v.content, b))  # type: ignore[arg-type]
+            assert v.content
+            ops.append(Update(v, v.content, b))
             previous = v.id
         for v in olds[paired:]:
             refuse_read_only(v)
             ops.append(Delete(v))
         for b in news[paired:]:
-            ops.append(insert(parent, previous, b, indent))
-            previous = ops[-1]  # type: ignore[assignment]
+            previous = insert(parent, previous, b, indent)
+            ops.append(previous)
     return ops
 
 
@@ -268,13 +269,17 @@ def insert_at(doc: Document, line: int, new_lines: list[str]) -> list[Op]:
 
     previous: str | Insert | None = None
     for v in doc.views.values():
-        if v.parent == parent and v.id != TITLE and v.end <= line:
-            if previous is None or doc.views[str(previous)].end <= v.end:
-                previous = v.id
+        if (
+            v.parent == parent
+            and v.id != TITLE
+            and v.end <= line
+            and (previous is None or doc.views[str(previous)].end <= v.end)
+        ):
+            previous = v.id
     ops: list[Op] = []
     for b in leaf_blocks(dedent(new_lines, indent)):
-        ops.append(insert(parent, previous, b, indent))
-        previous = ops[-1]  # type: ignore[assignment]
+        previous = insert(parent, previous, b, indent)
+        ops.append(previous)
     return ops
 
 

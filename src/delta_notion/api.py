@@ -52,7 +52,7 @@ class Session:
                 / "Cookies"
             )
         cookies = chrome_cookies("https://www.notion.so", cookie_file=cookie_file)
-        if not cookies.get("token_v2"):
+        if not isinstance(cookies, dict) or not cookies.get("token_v2"):
             die(
                 "no token_v2 cookie for www.notion.so; log into Notion in Chrome"
                 + (f" ({profile})" if profile else "")

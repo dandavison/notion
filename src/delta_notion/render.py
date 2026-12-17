@@ -345,9 +345,7 @@ class Renderer:
             return
         details = toggleable or kind == "toggle"
         if self.tree.children(bid):
-            if details:
-                self.lines.append("")
-            elif kind not in LIST_KINDS:
+            if details or kind not in LIST_KINDS:
                 self.lines.append("")
             view.children = self.render_children(
                 bid, indent, child_indent, kind if kind in LIST_KINDS else ""

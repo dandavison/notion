@@ -44,9 +44,9 @@ def threads_json(session: Session, tree: Tree, doc: Document) -> dict[str, Any]:
         if quote := display(disc.get("context")).strip():
             thread["quote"] = quote
         parent = tree.blocks.get(str(disc.get("parent_id")))
-        if parent and parent["id"] != tree.page_id:
-            if context := display(title_of(parent)).strip():
-                thread["context"] = context
+        context = display(title_of(parent)).strip() if parent else ""
+        if parent and parent["id"] != tree.page_id and context:
+            thread["context"] = context
         threads.append(thread)
     return {"threads": threads}
 

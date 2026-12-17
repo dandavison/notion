@@ -8,6 +8,7 @@ an edit keeps them only if that text still occurs exactly once. Text with any
 other decoration (mentions, dates, equations) can't be edited.
 """
 
+import itertools
 from dataclasses import dataclass
 
 Segment = tuple[str, frozenset[tuple[str, str]]]  # text, {(code, argument)}
@@ -238,7 +239,7 @@ def decorate_range(
     for text, decos in segments:
         a, b = pos, pos + len(text)
         cuts = sorted({a, b, max(a, min(b, start)), max(a, min(b, end))})
-        for x, y in zip(cuts, cuts[1:]):
+        for x, y in itertools.pairwise(cuts):
             piece = text[x - a : y - a]
             inside = start <= x and y <= end
             append(out, piece, decos | span.decorations if inside else decos)

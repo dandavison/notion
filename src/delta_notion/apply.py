@@ -9,7 +9,7 @@ import uuid
 from typing import Any
 
 from delta_notion.api import UUID_RE, Op, Session, die
-from delta_notion.plan import Delete, Insert, Plan, Update
+from delta_notion.plan import Delete, Plan, Update
 from delta_notion.render import TITLE, Content, View
 
 BLOCK_TYPE = {

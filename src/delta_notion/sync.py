@@ -13,11 +13,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from delta_notion import apply as applying
-from delta_notion import comments
+from delta_notion import comments, richtext
 from delta_notion.api import Session, Tree, die, load_tree, log, page_id_of
 from delta_notion.parse import mark_read_only
 from delta_notion.plan import Delete, Insert, Plan, Update, plan
-from delta_notion.render import TITLE, Document, render, title_of
+from delta_notion.render import TITLE, Content, Document, display, render, title_of
 
 
 def snapshot_path(file: Path) -> Path:
@@ -243,8 +243,11 @@ def describe(pulled: Document, the_plan: Plan) -> list[str]:
     return out
 
 
-def text_of(content: "applying.Content") -> str:
-    return "".join(str(seg[0]) for seg in content.title if seg)  # type: ignore[index]
+def text_of(content: Content) -> str:
+    """The content as the file shows it."""
+    if content.kind in ("code", "d2"):
+        return display(content.title)
+    return richtext.to_markdown(richtext.from_notion(content.title))
 
 
 def log_plan(pulled: Document, the_plan: Plan) -> None:

@@ -10,3 +10,9 @@ lint:
 	uv run ty check src tests
 
 .PHONY: test test-notion lint
+
+# The owner's copy of the skill.
+skill:
+	uv run notion skill > ~/.claude-personal/skills/delta-notion/SKILL.md
+
+.PHONY: skill

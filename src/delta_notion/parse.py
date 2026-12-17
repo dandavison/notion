@@ -13,7 +13,7 @@ class ParseError(Exception):
     pass
 
 
-def rich(md: str) -> list[object]:
+def rich(md: str) -> list[list[object]]:
     try:
         return richtext.to_notion(richtext.from_markdown(md))
     except Unrepresentable as e:
@@ -98,7 +98,7 @@ def leaf_blocks(lines: list[str]) -> list[Content]:
         if not line.strip():
             i += 1
             continue
-        if line.startswith(" ") or line.startswith("\t"):
+        if line.startswith((" ", "\t")):
             raise ParseError(
                 f"indented line {line!r}: delta-notion can't add nested blocks"
             )

@@ -1,6 +1,5 @@
 """`notion`: work on Notion pages as Markdown files."""
 
-import json
 import os
 import subprocess
 import sys
@@ -20,6 +19,8 @@ app = typer.Typer(
     no_args_is_help=True,
     add_completion=False,
     pretty_exceptions_enable=False,
+    rich_markup_mode=None,
+    context_settings={"help_option_names": ["-h", "--help"], "max_content_width": 88},
 )
 
 Profile = Annotated[
@@ -95,6 +96,7 @@ def push(
     """Push the file's edits since the pull to the page, as changes to the blocks
     edited. Prints the changes and asks first. Refuses:
 
+    \b
     - a block changed in Notion since the pull;
     - deleting a block that has comment threads;
     - an edit that drops the text a comment thread is anchored to;
@@ -178,6 +180,35 @@ def review(
         sync.pull(Session.from_chrome(profile), url, file, with_comments=True)
     os.chdir(root)
     os.execvp(tui[0], tui)
+
+
+@app.command()
+def skill() -> None:
+    """Print the skill for agents using these commands."""
+    print(skill_text(), end="")
+
+
+def skill_text() -> str:
+    import re
+    from importlib.resources import files
+
+    group = typer.main.get_group(app)
+    root = group.make_context("notion", [], resilient_parsing=True)
+
+    def help_of(match: re.Match[str]) -> str:
+        name = match.group(1)
+        if not name:
+            text = group.get_help(root)
+        else:
+            cmd = group.get_command(root, name)
+            if cmd is None:
+                raise NotionError(f"the skill refers to no command {name!r}")
+            ctx = cmd.make_context(name, [], parent=root, resilient_parsing=True)
+            text = cmd.get_help(ctx)
+        return f"```\n{text}\n```"
+
+    template = (files("delta_notion") / "skill.md").read_text()
+    return re.sub(r"\{\{help ?(\w*)\}\}", help_of, template)
 
 
 def main() -> None:
