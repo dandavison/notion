@@ -1,0 +1,27 @@
+[project]
+name = "delta-notion"
+version = "0.1.0"
+description = "Work on Notion pages as Markdown files, pushing edits as changes to just the blocks edited"
+
+authors = [
+    { name = "Dan Davison", email = "dandavison7@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "pycookiecheat>=0.8.0",
+    "typer>=0.29.4",
+]
+
+[project.scripts]
+notion = "delta_notion.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.12.0,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+    "ty>=1.4.0",
+]
