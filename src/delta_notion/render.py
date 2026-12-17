@@ -171,10 +171,14 @@ class Renderer:
         except Unrepresentable as e:
             return display(title), f"it has {e}"
 
-    def render_children(self, parent: str, indent: str, child_indent: str) -> list[str]:
+    def render_children(
+        self, parent: str, indent: str, child_indent: str, previous_kind: str = ""
+    ) -> list[str]:
+        """Render the parent's children. `previous_kind` is the kind of what is
+        above the first child: a list item's children follow it with no blank
+        line if they are list items too."""
         ids = self.tree.children(parent)
         rendered: list[str] = []
-        previous_kind = ""
         number = 0
         skip = False
         for n, bid in enumerate(ids):
@@ -345,7 +349,9 @@ class Renderer:
                 self.lines.append("")
             elif kind not in LIST_KINDS:
                 self.lines.append("")
-            view.children = self.render_children(bid, indent, child_indent)
+            view.children = self.render_children(
+                bid, indent, child_indent, kind if kind in LIST_KINDS else ""
+            )
         if details:
             if self.lines and self.lines[-1] != "":
                 self.lines.append("")

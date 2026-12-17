@@ -25,3 +25,7 @@ dev = [
     "ruff>=0.17.7",
     "ty>=1.4.0",
 ]
+
+[tool.pytest.ini_options]
+addopts = "-m 'not notion'"
+markers = ["notion: creates and edits pages in Notion (make test-notion)"]

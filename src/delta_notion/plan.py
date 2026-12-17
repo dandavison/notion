@@ -104,7 +104,9 @@ def regions(
 ) -> list[Region]:
     matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
     opcodes = matcher.get_opcodes()
-    spans: list[tuple[int, int]] = []
+    # Each change widened to whole blocks: old lines [lo, hi), new [jlo, jhi). The
+    # lines it is widened by are unchanged, so they map one to one.
+    spans: list[tuple[int, int, int, int]] = []
     for tag, i1, i2, j1, j2 in opcodes:
         if tag == "equal":
             continue
@@ -120,28 +122,20 @@ def regions(
                     f"the change at line {i1 + 1} touches the end of a toggle; "
                     "delta-notion can only change a toggle's first line"
                 )
-        spans.append((lo, hi))
+        spans.append((lo, hi, j1 - (i1 - lo), j2 + (hi - i2)))
     merged: list[list[int]] = []
-    for lo, hi in sorted(spans):
+    for lo, hi, jlo, jhi in sorted(spans):
         if merged and lo < merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], hi)
+            m = merged[-1]
+            m[1], m[3] = max(m[1], hi), max(m[3], jhi)
         else:
-            merged.append([lo, hi])
-
-    def to_new(i: int) -> int:
-        for tag, i1, i2, j1, j2 in opcodes:
-            if tag == "equal" and i1 <= i < i2:
-                return j1 + i - i1
-            if i == i1:
-                return j1
-        return len(new)
-
+            merged.append([lo, hi, jlo, jhi])
     out = []
-    for lo, hi in merged:
+    for lo, hi, jlo, jhi in merged:
         views = sorted(
             {o for o in owner[lo:hi] if o}, key=lambda v: doc.views[v].own_start
         )
-        out.append(Region(lo, hi, to_new(lo), to_new(hi), views))
+        out.append(Region(lo, hi, jlo, jhi, views))
     return out
 
 

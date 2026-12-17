@@ -66,8 +66,10 @@ def check_overwritable(file: Path) -> None:
 def document(
     session: Session, tree: Tree, url: str, media_dir: Path | None
 ) -> Document:
-    media = download_media(session, tree, media_dir) if media_dir else {}
-    doc = render(tree, url, media)
+    doc = render(tree, url)
+    if media_dir:
+        images = [v.id for v in doc.views.values() if v.kind == "image"]
+        doc = render(tree, url, download_media(session, tree, images, media_dir))
     mark_read_only(doc)
     return doc
 
@@ -88,12 +90,12 @@ def write(file: Path, doc: Document) -> None:
     snapshot_path(file).write_text(json.dumps(doc.to_json(), indent=1) + "\n")
 
 
-def download_media(session: Session, tree: Tree, media_dir: Path) -> dict[str, str]:
-    """Save the page's images, except diagrams', which the file shows as d2."""
+def download_media(
+    session: Session, tree: Tree, images: list[str], media_dir: Path
+) -> dict[str, str]:
     out: dict[str, str] = {}
-    for bid, block in tree.blocks.items():
-        if block.get("type") != "image" or block.get("alive") is False:
-            continue
+    for bid in images:
+        block = tree.blocks[bid]
         source = ((block.get("properties") or {}).get("source") or [[""]])[0][0]
         name = re.split(r"[:/]", source)[-1].split("?")[0] or "image"
         signed = session.post(
